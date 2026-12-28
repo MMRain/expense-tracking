@@ -23,6 +23,7 @@
     settings: { currency: '¥' },
     settingsSha: null,
     stats: { loading: false, error: null, forMonth: null, trend: [], yearRows: [], slices: [] },
+    accountTotal: { loading: false, error: null, forMonth: null, valueCents: 0, hasValue: false, monthCount: 0 },
     editing: null,
     saving: false,
     mutating: false,
@@ -33,6 +34,7 @@
   let lastFocused = null;
   let lastAutoRefreshAt = 0;
   let softRefreshing = false;
+  let accountTotalSeq = 0;
 
   /* ---------- 通用工具 ---------- */
 
@@ -96,6 +98,87 @@
     if (dom.setupBanner) dom.setupBanner.classList.toggle('hidden', store.hasConfig());
   }
 
+  function resetAccountTotal(forMonth, loading) {
+    accountTotalSeq++;
+    state.accountTotal = {
+      loading: Boolean(loading),
+      error: null,
+      forMonth: forMonth || state.month,
+      valueCents: 0,
+      hasValue: false,
+      monthCount: 0
+    };
+  }
+
+  // 账户总额 = 截至所选月份（含）全部月份的收入合计 − 支出合计
+  async function loadAccountTotal(targetMonth) {
+    const target = targetMonth || state.month;
+    if (!store.hasConfig()) {
+      resetAccountTotal(target, false);
+      renderSummary();
+      return { ok: true };
+    }
+    const seq = ++accountTotalSeq;
+    const prev = state.accountTotal || {};
+    const keep = prev.forMonth === target && prev.hasValue && !prev.error;
+    state.accountTotal = {
+      loading: true,
+      error: null,
+      forMonth: target,
+      valueCents: keep ? prev.valueCents : 0,
+      hasValue: Boolean(keep),
+      monthCount: keep ? prev.monthCount : 0
+    };
+    renderSummary();
+    try {
+      const listed = await store.listMonths();
+      if (seq !== accountTotalSeq || state.month !== target) return { ok: true };
+      const months = listed.filter(function (ym) { return ym <= target; });
+      if (state.month === target && state.monthLoaded && state.monthData.records &&
+          state.monthData.records.length && months.indexOf(target) === -1) {
+        months.push(target);
+      }
+      const dataList = await Promise.all(months.map(function (ym) {
+        if (ym === target && state.month === target && state.monthLoaded && state.monthData.month === target) {
+          return Promise.resolve({ month: ym, records: state.monthData.records });
+        }
+        return store.fetchMonth(ym);
+      }));
+      if (seq !== accountTotalSeq || state.month !== target) return { ok: true };
+      let totalCents = 0;
+      dataList.forEach(function (data) {
+        (data.records || []).forEach(function (r) {
+          if (r.type === 'income') totalCents += U.toCents(r.amount);
+          else if (r.type === 'expense') totalCents -= U.toCents(r.amount);
+        });
+      });
+      state.accountTotal = {
+        loading: false,
+        error: null,
+        forMonth: target,
+        valueCents: totalCents,
+        hasValue: true,
+        monthCount: months.length
+      };
+      renderSummary();
+      return { ok: true };
+    } catch (err) {
+      const message = friendlyError(err);
+      if (seq === accountTotalSeq && state.month === target) {
+        state.accountTotal = {
+          loading: false,
+          error: message,
+          forMonth: target,
+          valueCents: 0,
+          hasValue: false,
+          monthCount: 0
+        };
+        renderSummary();
+      }
+      return { ok: false, error: message };
+    }
+  }
+
   /* ---------- 月度数据 ---------- */
 
   async function loadMonth() {
@@ -128,6 +211,21 @@
         renderDashboard();
       }
     }
+    if (state.month !== requestedMonth) return;
+    if (state.monthError) {
+      accountTotalSeq++;
+      state.accountTotal = {
+        loading: false,
+        error: state.monthError,
+        forMonth: requestedMonth,
+        valueCents: 0,
+        hasValue: false,
+        monthCount: 0
+      };
+      renderSummary();
+      return;
+    }
+    await loadAccountTotal(requestedMonth);
   }
 
   async function softRefresh(manual) {
@@ -153,6 +251,7 @@
         store.fetchSettings()
       ];
       const results = await Promise.allSettled(tasks);
+      let totalFailure = null;
       if (state.month === month) {
         if (results[0].status === 'fulfilled') {
           state.monthData = results[0].value;
@@ -173,10 +272,15 @@
         }
         if (state.view === 'dashboard') renderDashboard();
         if (state.view === 'stats' && state.stats.forMonth === month && !state.stats.loading) loadStats();
+        if (results[0].status === 'fulfilled') {
+          const totalRes = await loadAccountTotal(month);
+          if (!totalRes.ok) totalFailure = totalRes.error;
+        }
       }
       const failed = results.find(function (r) { return r.status === 'rejected'; });
       if (manual) {
         if (failed) toast('刷新失败：' + friendlyError(failed.reason), 'error');
+        else if (totalFailure) toast('明细已刷新，但账户总额读取失败：' + totalFailure, 'error');
         else toast('已刷新为最新数据', 'success');
       }
     } finally {
@@ -196,6 +300,7 @@
     state.monthLoaded = false;
     state.monthLoading = false;
     state.monthError = null;
+    resetAccountTotal(ym, store.hasConfig());
     updateMonthUI();
     renderDashboard();
     if (state.view === 'stats') loadStats();
@@ -367,11 +472,41 @@
     const currency = state.settings.currency;
     dom.summaryIncome.textContent = loaded ? U.formatMoney(U.centsToAmount(incomeCents), currency) : '—';
     dom.summaryExpense.textContent = loaded ? U.formatMoney(U.centsToAmount(expenseCents), currency) : '—';
-    const balanceCents = incomeCents - expenseCents;
-    dom.summaryBalance.textContent = loaded ? U.formatMoney(U.centsToAmount(balanceCents), currency) : '—';
-    dom.summaryBalance.classList.toggle('income', loaded && balanceCents > 0);
-    dom.summaryBalance.classList.toggle('expense', loaded && balanceCents < 0);
-    dom.summaryCount.textContent = loaded ? records.length + ' 笔记录' : '';
+
+    const total = state.accountTotal || {};
+    const totalCurrent = total.forMonth === state.month;
+    const totalLoading = totalCurrent && total.loading && !total.hasValue;
+    const totalError = totalCurrent && Boolean(total.error);
+    if (totalError) {
+      dom.summaryBalance.textContent = '—';
+      dom.summaryBalance.classList.remove('income', 'expense');
+      dom.summaryBalance.title = total.error;
+      dom.summaryCount.textContent = '账户总额读取失败，点刷新重试';
+      dom.summaryCount.classList.add('error');
+      dom.summaryCount.title = total.error;
+    } else if (totalCurrent && total.hasValue) {
+      dom.summaryBalance.textContent = U.formatMoney(U.centsToAmount(total.valueCents), currency);
+      dom.summaryBalance.classList.toggle('income', total.valueCents > 0);
+      dom.summaryBalance.classList.toggle('expense', total.valueCents < 0);
+      dom.summaryBalance.title = '截至 ' + U.monthLabel(state.month) + ' 的全部收入 − 全部支出（含历史结余）';
+      dom.summaryCount.textContent = (loaded ? '本月 ' + records.length + ' 笔 · ' : '') + '截至 ' + U.monthLabel(state.month);
+      dom.summaryCount.classList.remove('error');
+      dom.summaryCount.title = dom.summaryBalance.title;
+    } else if (totalLoading || (store.hasConfig() && !totalError)) {
+      dom.summaryBalance.textContent = '—';
+      dom.summaryBalance.classList.remove('income', 'expense');
+      dom.summaryBalance.title = '';
+      dom.summaryCount.textContent = store.hasConfig() ? '正在汇总历史…' : '';
+      dom.summaryCount.classList.remove('error');
+      dom.summaryCount.title = '';
+    } else {
+      dom.summaryBalance.textContent = '—';
+      dom.summaryBalance.classList.remove('income', 'expense');
+      dom.summaryBalance.title = '';
+      dom.summaryCount.textContent = '';
+      dom.summaryCount.classList.remove('error');
+      dom.summaryCount.title = '';
+    }
   }
 
   function populateFilterCategories() {
@@ -891,6 +1026,7 @@
       state.monthError = null;
       updateMonthUI();
       renderDashboard();
+      loadAccountTotal(targetMonth);
       if (state.view === 'stats') loadStats();
       if (switched) {
         toast('已保存到 ' + U.monthLabel(targetMonth) + '，已切换到该月份', 'info');
@@ -925,6 +1061,7 @@
       state.monthLoaded = true;
       state.monthError = null;
       renderDashboard();
+      loadAccountTotal(oldMonth);
       return;
     }
 
@@ -951,6 +1088,7 @@
     state.monthError = null;
     updateMonthUI();
     renderDashboard();
+    loadAccountTotal(newMonth);
     if (state.view === 'stats') loadStats();
     toast('记录已移至 ' + U.monthLabel(newMonth), 'info');
   }
@@ -1042,6 +1180,7 @@
     } finally {
       state.mutating = false;
       renderDashboard();
+      loadAccountTotal(state.month);
       if (state.view === 'stats') loadStats();
     }
   }
@@ -1340,6 +1479,7 @@
       state.monthLoading = false;
       state.filters = { type: 'all', category: 'all', member: 'all', keyword: '' };
       state.stats = { loading: false, error: null, forMonth: null, trend: [], yearRows: [], slices: [] };
+      resetAccountTotal(state.month, true);
       syncChrome();
       updateMonthUI();
       renderSettingsView();
@@ -1464,6 +1604,7 @@
       state.settingsSha = null;
       state.stats = { loading: false, error: null, forMonth: null, trend: [], yearRows: [], slices: [] };
       state.editing = null;
+      resetAccountTotal(state.month, false);
       syncChrome();
       updateMonthUI();
       renderSettingsView();
