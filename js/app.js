@@ -89,6 +89,88 @@
     dom.configResult.className = 'form-result hidden';
   }
 
+  /* ---------- 快捷链接（#gl=base64url(JSON)） ---------- */
+
+  function buildQuickLink(member, token) {
+    const payload = JSON.stringify({ v: 1, m: member, t: token });
+    const encoded = U.utf8ToBase64(payload).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    return window.location.href.split('#')[0] + '#gl=' + encoded;
+  }
+
+  function parseQuickLinkPayload() {
+    const rawHash = String(window.location.hash || '').replace(/^#/, '');
+    if (!rawHash) return { present: false };
+    const match = /(?:^|&)gl=([^&]*)/.exec(rawHash);
+    if (!match) return { present: false };
+    const encoded = match[1];
+    if (!encoded) return { present: true, error: '缺少配置内容' };
+    if (!/^[A-Za-z0-9_-]+$/.test(encoded) || encoded.length > 4096) {
+      return { present: true, error: '配置内容格式不正确' };
+    }
+    let parsed;
+    try {
+      let b64 = encoded.replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4) b64 += '=';
+      parsed = JSON.parse(U.base64ToUtf8(b64));
+    } catch (ignore) {
+      return { present: true, error: '配置内容无法解析' };
+    }
+    if (!parsed || typeof parsed !== 'object' || parsed.v !== 1 ||
+        typeof parsed.m !== 'string' || typeof parsed.t !== 'string') {
+      return { present: true, error: '配置内容版本不匹配' };
+    }
+    const member = parsed.m.trim();
+    const token = parsed.t.trim();
+    const problem = validateConfig({ member: member, token: token });
+    if (problem) return { present: true, error: problem };
+    return { present: true, error: null, member: member, token: token };
+  }
+
+  function stripQuickHash() {
+    try {
+      if (window.history && typeof window.history.replaceState === 'function') {
+        window.history.replaceState(null, document.title, window.location.href.split('#')[0]);
+        return;
+      }
+    } catch (ignore) {}
+    try { window.location.hash = ''; } catch (ignore2) {}
+  }
+
+  function importQuickConfigFromHash() {
+    const parsed = parseQuickLinkPayload();
+    if (!parsed.present) return null;
+    stripQuickHash();
+    if (parsed.error) return { error: parsed.error };
+    store.saveConfig({ member: parsed.member, token: parsed.token });
+    return { imported: true, member: parsed.member };
+  }
+
+  function clearQuickLink() {
+    if (!dom.quicklinkValue) return;
+    dom.quicklinkValue.value = '';
+    dom.quicklinkValue.classList.add('hidden');
+    if (dom.quicklinkCopyBtn) dom.quicklinkCopyBtn.classList.add('hidden');
+    if (dom.quicklinkStatus) setInlineStatus(dom.quicklinkStatus, '', '');
+  }
+
+  async function copyToClipboard(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (ignore) {}
+    }
+    if (dom.quicklinkValue) {
+      try {
+        dom.quicklinkValue.focus();
+        dom.quicklinkValue.select();
+        dom.quicklinkValue.setSelectionRange(0, text.length);
+        if (document.execCommand('copy')) return true;
+      } catch (ignore2) {}
+    }
+    return false;
+  }
+
   function updateMonthUI() {
     if (dom.monthPicker) dom.monthPicker.value = state.month;
     if (dom.monthCaption) dom.monthCaption.textContent = '当前查看：' + U.monthLabel(state.month);
@@ -177,6 +259,36 @@
       }
       return { ok: false, error: message };
     }
+  }
+
+  function resetStateAfterConfigChange() {
+    state.categories = store.getCachedCategories().categories;
+    state.categoriesSha = null;
+    state.categoriesDirty = false;
+    state.settings = store.getCachedSettings().settings;
+    state.settingsSha = null;
+    state.month = U.currentMonth();
+    state.monthData = { month: state.month, records: [], sha: null };
+    state.monthLoaded = false;
+    state.monthError = null;
+    state.monthLoading = false;
+    state.filters = { type: 'all', category: 'all', member: 'all', keyword: '' };
+    state.stats = { loading: false, error: null, forMonth: null, trend: [], yearRows: [], slices: [] };
+    resetAccountTotal(state.month, true);
+    syncChrome();
+    updateMonthUI();
+    renderSettingsView();
+  }
+
+  function applyQuickLinkImport(result) {
+    resetStateAfterConfigChange();
+    renderDashboard();
+    renderStats();
+    toast('已从快捷链接恢复配置（记账人：' + result.member + '）', 'success');
+    loadCategories(false);
+    loadSettings(false);
+    loadMonth();
+    if (state.view === 'stats') loadStats();
   }
 
   /* ---------- 月度数据 ---------- */
@@ -386,6 +498,7 @@
     updateSettingsControls();
     setInlineStatus(dom.settingsStatus, '', '');
     setInlineStatus(dom.exportStatus, '', '');
+    clearQuickLink();
   }
 
   function renderCategoryLists() {
@@ -1347,6 +1460,10 @@
       configSaveBtn: document.getElementById('config-save'),
       configTestBtn: document.getElementById('config-test'),
       configResult: document.getElementById('config-result'),
+      quicklinkGenerateBtn: document.getElementById('quicklink-generate'),
+      quicklinkCopyBtn: document.getElementById('quicklink-copy'),
+      quicklinkValue: document.getElementById('quicklink-value'),
+      quicklinkStatus: document.getElementById('quicklink-status'),
       categoriesPath: document.getElementById('categories-path'),
       settingsPath: document.getElementById('settings-path'),
       categoryAddForm: document.getElementById('category-add-form'),
@@ -1467,22 +1584,7 @@
         return;
       }
       store.saveConfig(values);
-      state.categories = store.getCachedCategories().categories;
-      state.categoriesSha = null;
-      state.categoriesDirty = false;
-      state.settings = store.getCachedSettings().settings;
-      state.settingsSha = null;
-      state.month = U.currentMonth();
-      state.monthData = { month: state.month, records: [], sha: null };
-      state.monthLoaded = false;
-      state.monthError = null;
-      state.monthLoading = false;
-      state.filters = { type: 'all', category: 'all', member: 'all', keyword: '' };
-      state.stats = { loading: false, error: null, forMonth: null, trend: [], yearRows: [], slices: [] };
-      resetAccountTotal(state.month, true);
-      syncChrome();
-      updateMonthUI();
-      renderSettingsView();
+      resetStateAfterConfigChange();
       showConfigResult('配置已保存，正在测试连接并读取数据…', '');
       setButtonBusy(dom.configSaveBtn, true, '保存中…');
       try {
@@ -1503,6 +1605,56 @@
         setButtonBusy(dom.configSaveBtn, false);
         updateSettingsControls();
       }
+    });
+
+    dom.quicklinkGenerateBtn.addEventListener('click', function () {
+      const values = readConfigForm();
+      const problem = validateConfig(values);
+      if (problem) {
+        clearQuickLink();
+        setInlineStatus(dom.quicklinkStatus, problem, 'error');
+        return;
+      }
+      dom.quicklinkValue.value = buildQuickLink(values.member, values.token);
+      dom.quicklinkValue.classList.remove('hidden');
+      dom.quicklinkCopyBtn.classList.remove('hidden');
+      setInlineStatus(dom.quicklinkStatus, '已生成快捷链接，请复制并保存到微信收藏（链接含 Token，勿外传）', '');
+      try {
+        dom.quicklinkValue.focus();
+        dom.quicklinkValue.select();
+      } catch (ignore) {}
+    });
+
+    dom.quicklinkCopyBtn.addEventListener('click', async function () {
+      const link = dom.quicklinkValue.value;
+      if (!link) {
+        setInlineStatus(dom.quicklinkStatus, '请先生成快捷链接', 'error');
+        return;
+      }
+      const ok = await copyToClipboard(link);
+      if (ok) {
+        setInlineStatus(dom.quicklinkStatus, '已复制快捷链接，请粘贴保存到微信收藏 / 书签', 'success');
+        toast('快捷链接已复制', 'success');
+      } else {
+        setInlineStatus(dom.quicklinkStatus, '复制失败，请长按上方链接手动全选复制', 'error');
+        try {
+          dom.quicklinkValue.focus();
+          dom.quicklinkValue.select();
+        } catch (ignore) {}
+      }
+    });
+
+    dom.cfgMember.addEventListener('input', clearQuickLink);
+    dom.cfgToken.addEventListener('input', clearQuickLink);
+
+    window.addEventListener('hashchange', function () {
+      const result = importQuickConfigFromHash();
+      if (!result) return;
+      if (result.error) {
+        toast('快捷链接无效：' + result.error, 'error');
+        return;
+      }
+      applyQuickLinkImport(result);
     });
 
     dom.configTestBtn.addEventListener('click', async function () {
@@ -1617,6 +1769,7 @@
   function boot() {
     cacheDom();
     bindEvents();
+    const quickImport = importQuickConfigFromHash();
     const cachedCategories = store.getCachedCategories();
     state.categories = cachedCategories.categories;
     state.categoriesSha = cachedCategories.sha;
@@ -1634,6 +1787,11 @@
     syncChrome();
     renderSettingsView();
     switchView('dashboard');
+    if (quickImport && quickImport.imported) {
+      toast('已从快捷链接恢复配置（记账人：' + quickImport.member + '）', 'success');
+    } else if (quickImport && quickImport.error) {
+      toast('快捷链接无效：' + quickImport.error, 'error');
+    }
     if (store.hasConfig()) {
       (async function () {
         await Promise.allSettled([loadCategories(false), loadSettings(false)]);

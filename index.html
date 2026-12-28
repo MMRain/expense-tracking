@@ -151,8 +151,25 @@
                 <li>生成一个对该私有数据仓库有 Contents 读写权限的 PAT（Fine-grained PAT 或 classic PAT 均可），两位记账人共用同一个 Token。</li>
                 <li>每个人在本页「记账人名称」填自己的名字，粘贴同一个 Token，点击「测试连接」后「保存配置」。</li>
                 <li>之后每笔记录都会标注记账人，可在明细页按记账人筛选；两人同时记账发生文件版本冲突时会自动重试合并。</li>
+                <li>在「快捷链接」卡片生成专属链接并保存到微信收藏 / 书签，点开即可自动恢复配置（链接含 Token，请勿外传）。</li>
               </ol>
             </details>
+          </section>
+
+          <section class="card settings-card">
+            <div class="card-head">
+              <div>
+                <h2>快捷链接（微信收藏）</h2>
+                <p class="card-desc">生成包含当前记账人名称与 Token 的专属链接。复制后保存到微信收藏或浏览器书签，以后点开链接会自动恢复配置并保存到本机，即使微信清理了本地缓存也不用重新填写。</p>
+              </div>
+            </div>
+            <div class="form-actions">
+              <button type="button" id="quicklink-generate" class="btn">生成快捷链接</button>
+              <button type="button" id="quicklink-copy" class="btn btn-primary hidden">复制链接</button>
+            </div>
+            <textarea id="quicklink-value" class="input quicklink-value hidden" rows="3" readonly spellcheck="false" aria-label="快捷链接"></textarea>
+            <p id="quicklink-status" class="inline-status" role="status"></p>
+            <p class="field-hint">⚠️ 链接中包含 Token（仅 Base64 编码，不是加密），请像密码一样保管，不要发给他人或公开分享。生成前请先在「GitHub 连接」中填好记账人名称和 Token。</p>
           </section>
 
           <section class="card settings-card">

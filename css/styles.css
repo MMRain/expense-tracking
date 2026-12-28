@@ -1474,3 +1474,16 @@ select.input {
 .record-member-hint:empty {
   display: none;
 }
+
+/* ---------- 快捷链接 ---------- */
+.quicklink-value {
+  width: 100%;
+  height: auto;
+  min-height: 84px;
+  margin-top: 10px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-all;
+}
