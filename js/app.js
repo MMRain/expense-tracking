@@ -16,7 +16,7 @@
     monthLoaded: false,
     monthLoading: false,
     monthError: null,
-    filters: { type: 'all', category: 'all', keyword: '' },
+    filters: { type: 'all', category: 'all', member: 'all', keyword: '' },
     categories: { expense: [], income: [] },
     categoriesSha: null,
     categoriesDirty: false,
@@ -234,28 +234,21 @@
   }
 
   function readConfigForm() {
-    const branch = dom.cfgBranch.value.trim() || 'main';
-    const dataDir = dom.cfgDataDir.value.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') || 'data';
+    const target = window.LedgerTarget;
     return {
-      owner: dom.cfgOwner.value.trim(),
-      repo: dom.cfgRepo.value.trim(),
-      branch: branch,
-      dataDir: dataDir,
+      owner: target.owner,
+      repo: target.repo,
+      branch: target.branch,
+      dataDir: target.dataDir,
+      member: dom.cfgMember.value.trim(),
       token: dom.cfgToken.value.trim()
     };
   }
 
   function validateConfig(cfg) {
-    if (!cfg.owner) return '请填写 GitHub 用户名或组织';
-    if (!/^[A-Za-z0-9-]+$/.test(cfg.owner)) return '用户名只能包含字母、数字和连字符';
-    if (!cfg.repo) return '请填写仓库名';
-    if (!/^[A-Za-z0-9._-]+$/.test(cfg.repo)) return '仓库名只能包含字母、数字、点、下划线和连字符';
-    if (!/^[A-Za-z0-9._\/-]+$/.test(cfg.branch) || cfg.branch.indexOf('..') !== -1) return '分支名格式不正确';
-    if (!/^[A-Za-z0-9._\-\/]+$/.test(cfg.dataDir)) return '数据目录格式不正确（例如 data）';
-    const segments = cfg.dataDir.split('/');
-    for (let i = 0; i < segments.length; i++) {
-      if (!segments[i] || segments[i] === '.' || segments[i] === '..') return '数据目录格式不正确（例如 data）';
-    }
+    if (!cfg.member) return '请填写记账人名称（显示在每笔账单上）';
+    if (cfg.member.length > 20) return '记账人名称不能超过 20 个字符';
+    if (/[\u0000-\u001f\u007f]/.test(cfg.member)) return '记账人名称包含不可用字符';
     if (!cfg.token) return '请填写 GitHub Personal Access Token';
     if (/\s/.test(cfg.token)) return 'Token 中不应包含空白字符';
     return null;
@@ -275,15 +268,12 @@
 
   function renderSettingsView(keepConfigResult) {
     const cfg = store.getConfig();
-    dom.cfgOwner.value = cfg.owner;
-    dom.cfgRepo.value = cfg.repo;
-    dom.cfgBranch.value = cfg.branch;
-    dom.cfgDataDir.value = cfg.dataDir;
+    dom.cfgMember.value = cfg.member || '';
     dom.cfgToken.value = cfg.token;
     dom.cfgToken.type = 'password';
     dom.cfgTokenToggle.textContent = '显示';
     if (!keepConfigResult) hideConfigResult();
-    const dir = cfg.dataDir || 'data';
+    const dir = window.LedgerTarget.dataDir;
     dom.categoriesPath.textContent = dir + '/categories.json';
     dom.settingsPath.textContent = dir + '/settings.json';
     dom.settingsCurrency.value = state.settings.currency;
@@ -405,10 +395,32 @@
     dom.filterCategory.value = state.filters.category;
   }
 
+  function populateFilterMembers() {
+    const names = [];
+    const seen = Object.create(null);
+    (state.monthData.records || []).forEach(function (r) {
+      const name = r.user || '未注明';
+      if (!seen[name]) {
+        seen[name] = true;
+        names.push(name);
+      }
+    });
+    if (state.filters.member !== 'all' && !seen[state.filters.member]) {
+      state.filters.member = 'all';
+    }
+    names.sort(function (a, b) { return a.localeCompare(b, 'zh-CN'); });
+    dom.filterMember.innerHTML = '<option value="all">全部记账人</option>' + names.map(function (name) {
+      const safe = U.escapeHtml(name);
+      return '<option value="' + safe + '">' + safe + '</option>';
+    }).join('');
+    dom.filterMember.value = state.filters.member;
+  }
+
   function syncFilterControls() {
     dom.filterType.value = state.filters.type;
     dom.filterKeyword.value = state.filters.keyword;
     dom.filterCategory.value = state.filters.category;
+    if (dom.filterMember) dom.filterMember.value = state.filters.member;
   }
 
   function getFilteredRecords() {
@@ -417,6 +429,7 @@
     return records.filter(function (r) {
       if (state.filters.type !== 'all' && r.type !== state.filters.type) return false;
       if (state.filters.category !== 'all' && r.category !== state.filters.category) return false;
+      if (state.filters.member !== 'all' && (r.user || '未注明') !== state.filters.member) return false;
       if (keyword) {
         const hay = (r.category + ' ' + (r.note || '')).toLowerCase();
         if (hay.indexOf(keyword) === -1) return false;
@@ -430,8 +443,8 @@
     if (!store.hasConfig()) {
       area.innerHTML = '<div class="state-box">' +
         '<div class="state-icon">' + ICON_WALLET + '</div>' +
-        '<h3>连接你的 GitHub 仓库</h3>' +
-        '<p>配置仓库与 Token 后即可开始记账。数据以 JSON 文件保存在你自己的仓库中，自带版本历史，可随时回滚。</p>' +
+        '<h3>填写共享 Token 与记账人名称</h3>' +
+        '<p>数据仓库已固定为 MMRain / expense-tracking-data。在设置页填写记账人名称与 Token 后即可开始共同记账，每笔记录会标注记账人。</p>' +
         '<button type="button" class="btn btn-primary" data-view="settings">去配置</button>' +
         '</div>';
       return;
@@ -522,6 +535,7 @@
             '<div class="record-title">' +
               '<span class="record-category">' + U.escapeHtml(r.category) + '</span>' +
               '<span class="record-type-tag">' + (r.type === 'income' ? '收入' : '支出') + '</span>' +
+              '<span class="record-user-tag" title="记账人">' + U.escapeHtml(r.user || '未注明') + '</span>' +
             '</div>' +
             (r.note ? '<p class="record-note" title="' + safeNote + '">' + safeNote + '</p>' : '') +
           '</div>' +
@@ -542,12 +556,13 @@
     if (!dom.viewDashboard) return;
     renderSummary();
     populateFilterCategories();
+    populateFilterMembers();
     syncFilterControls();
     renderRecords();
   }
 
   function resetFilters() {
-    state.filters = { type: 'all', category: 'all', keyword: '' };
+    state.filters = { type: 'all', category: 'all', member: 'all', keyword: '' };
     syncFilterControls();
     renderRecords();
   }
@@ -666,8 +681,8 @@
     if (!dom.statsContent) return;
     if (!store.hasConfig()) {
       dom.statsContent.innerHTML = '<div class="state-box">' +
-        '<h3>还没有连接 GitHub 仓库</h3>' +
-        '<p>配置完成后即可查看月度收支趋势、分类占比与年度汇总。</p>' +
+        '<h3>还没有连接账本</h3>' +
+        '<p>填写 Token 与记账人名称后即可查看月度收支趋势、分类占比与年度汇总。</p>' +
         '<button type="button" class="btn btn-primary" data-view="settings">去配置</button>' +
         '</div>';
       return;
@@ -798,7 +813,7 @@
 
   function openRecordModal(record) {
     if (!store.hasConfig()) {
-      toast('请先在设置页配置 GitHub 仓库', 'info');
+      toast('请先在设置页填写 Token 与记账人名称', 'info');
       switchView('settings');
       return;
     }
@@ -810,6 +825,11 @@
     dom.recordSaveBtn.textContent = '保存';
     dom.recordSaveBtn.classList.remove('is-busy');
     clearRecordError();
+    if (dom.recordMemberHint) {
+      dom.recordMemberHint.textContent = isEdit
+        ? '记账人：' + (record.user || '未注明') + '（编辑不会改变原记账人）'
+        : '记账人：' + store.getConfig().member;
+    }
     const data = record || { type: 'expense', category: '', amount: '', date: defaultRecordDate(), note: '' };
     setRecordType(data.type);
     populateCategoryOptions(data.type, data.category);
@@ -840,6 +860,7 @@
     if (fields.amount == null) return '请输入大于 0 且最多两位小数的金额';
     if (!U.isValidDate(fields.date)) return '请选择有效的日期';
     if (fields.note.length > 120) return '备注不能超过 120 个字符';
+    if (!fields.user) return '请先在设置页填写记账人名称';
     return null;
   }
 
@@ -855,6 +876,7 @@
         amount: fields.amount,
         date: fields.date,
         note: fields.note,
+        user: fields.user || '未注明',
         createdAt: U.nowISO()
       };
       const saved = await store.saveMonth(targetMonth, {
@@ -886,6 +908,7 @@
       amount: fields.amount,
       date: fields.date,
       note: fields.note,
+      user: editing.original.user || fields.user || '未注明',
       updatedAt: U.nowISO()
     });
 
@@ -941,7 +964,8 @@
       category: dom.recordCategory.value.trim(),
       amount: U.parseAmount(dom.recordAmount.value),
       date: dom.recordDate.value,
-      note: dom.recordNote.value.trim()
+      note: dom.recordNote.value.trim(),
+      user: store.getConfig().member
     };
     const problem = validateRecordFields(fields);
     if (problem) {
@@ -1028,10 +1052,11 @@
     const sorted = records.slice().sort(function (a, b) {
       return String(a.date).localeCompare(String(b.date)) || String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
     });
-    const header = ['日期', '类型', '分类', '金额', '备注', '创建时间'].join(',');
+    const header = ['日期', '记账人', '类型', '分类', '金额', '备注', '创建时间'].join(',');
     const rows = sorted.map(function (r) {
       return [
         r.date,
+        r.user || '未注明',
         r.type === 'income' ? '收入' : '支出',
         r.category,
         Number(r.amount).toFixed(2),
@@ -1171,14 +1196,12 @@
       summaryCount: document.getElementById('summary-count'),
       filterType: document.getElementById('filter-type'),
       filterCategory: document.getElementById('filter-category'),
+      filterMember: document.getElementById('filter-member'),
       filterKeyword: document.getElementById('filter-keyword'),
       filterReset: document.getElementById('filter-reset'),
       recordsArea: document.getElementById('records-area'),
       statsContent: document.getElementById('stats-content'),
-      cfgOwner: document.getElementById('cfg-owner'),
-      cfgRepo: document.getElementById('cfg-repo'),
-      cfgBranch: document.getElementById('cfg-branch'),
-      cfgDataDir: document.getElementById('cfg-datadir'),
+      cfgMember: document.getElementById('cfg-member'),
       cfgToken: document.getElementById('cfg-token'),
       cfgTokenToggle: document.getElementById('cfg-token-toggle'),
       configForm: document.getElementById('config-form'),
@@ -1214,6 +1237,7 @@
       recordCategory: document.getElementById('record-category'),
       recordNote: document.getElementById('record-note'),
       recordError: document.getElementById('record-error'),
+      recordMemberHint: document.getElementById('record-member-hint'),
       recordCancel: document.getElementById('record-cancel'),
       recordSaveBtn: document.getElementById('record-save'),
       toastContainer: document.getElementById('toast-container')
@@ -1257,6 +1281,10 @@
     });
     dom.filterCategory.addEventListener('change', function () {
       state.filters.category = dom.filterCategory.value;
+      renderRecords();
+    });
+    dom.filterMember.addEventListener('change', function () {
+      state.filters.member = dom.filterMember.value;
       renderRecords();
     });
     dom.filterKeyword.addEventListener('input', function () {
@@ -1310,7 +1338,7 @@
       state.monthLoaded = false;
       state.monthError = null;
       state.monthLoading = false;
-      state.filters = { type: 'all', category: 'all', keyword: '' };
+      state.filters = { type: 'all', category: 'all', member: 'all', keyword: '' };
       state.stats = { loading: false, error: null, forMonth: null, trend: [], yearRows: [], slices: [] };
       syncChrome();
       updateMonthUI();
@@ -1428,7 +1456,7 @@
       state.monthLoaded = false;
       state.monthLoading = false;
       state.monthError = null;
-      state.filters = { type: 'all', category: 'all', keyword: '' };
+      state.filters = { type: 'all', category: 'all', member: 'all', keyword: '' };
       state.categories = store.getCachedCategories().categories;
       state.categoriesSha = null;
       state.categoriesDirty = false;

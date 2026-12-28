@@ -1,18 +1,21 @@
 # GitHub 记账本
 
-纯前端静态记账网页：**HTML / CSS / 原生 JavaScript + GitHub 仓库作为数据存储 + GitHub API 读写**。无需服务器，可直接部署在 GitHub Pages，适合个人自用。
+纯前端静态记账网页：**HTML / CSS / 原生 JavaScript + GitHub 仓库作为数据存储 + GitHub API 读写**。无需服务器，零构建、零第三方依赖，直接部署在 GitHub Pages。
+
+本实例由两个人共用同一个账本：公开代码仓库 `MMRain/expense-tracking` 托管页面，私有数据仓库 `MMRain/expense-tracking-data` 保存账目；所有记账人共用一个 PAT，各自在设置里填写自己的**记账人名称**，账单会按记账人区分。
 
 ## 功能
 
-- **明细**：按月查看收入 / 支出 / 结余与记录列表，支持按类型、分类、关键词筛选，按日期分组展示。
-- **记一笔 / 编辑 / 删除**：收支类型切换、分类选择、金额（精确到分）、日期、备注；写入 GitHub 月度 JSON 文件。
+- **明细**：按月查看收入 / 支出 / 结余与记录列表，支持按类型、分类、记账人、关键词筛选，按日期分组展示；每条记录显示记账人标签。
+- **记一笔 / 编辑 / 删除**：收支类型切换、分类选择、金额（精确到分）、日期、备注；自动记录当前记账人名称（编辑不改变原记账人），写入 GitHub 月度 JSON 文件。
 - **统计**：近 6 个月收支趋势柱状图、当月支出分类占比环形图、年度按月汇总表（纯 SVG 绘制，无第三方图表库）。
 - **设置**：
-  - GitHub 连接配置（用户名 / 组织、仓库、分支、数据目录、Fine-grained PAT）与连接测试。
+  - 数据仓库固定为 `MMRain/expense-tracking-data`（分支 `master`、目录 `data`），只需填写**记账人名称**与**共享 PAT** 并测试连接。
   - 收支分类管理（写入 `data/categories.json`）。
   - 货币符号偏好（写入 `data/settings.json`）。
-  - 导出当前月 / 全部月份为 JSON 或 CSV。
+  - 导出当前月 / 全部月份为 JSON 或 CSV（CSV 含「记账人」列）。
   - 一键清除当前浏览器保存的配置、Token 与本地缓存（不影响 GitHub 仓库数据）。
+- **多人协作**：月份栏「刷新」手动拉取最新数据；切回标签页自动静默刷新；保存/删除遇到 SHA 冲突自动重读并重试合并。
 
 ## 目录结构
 
@@ -23,10 +26,10 @@ github-ledger/
 ├── js/
 │   ├── utils.js            # 金额、日期、Base64、CSV、转义等纯函数
 │   ├── github.js           # GitHub Contents API 封装（超时、错误映射）
-│   ├── store.js            # 配置 / 本地缓存 / 月度数据 / 分类 / 偏好存取
+│   ├── store.js            # 固定数据仓库、配置 / 本地缓存 / 月度数据 / 分类 / 偏好存取
 │   ├── charts.js           # SVG 柱状图与环形图
 │   └── app.js              # 视图渲染与交互控制
-├── data/                   # 初始示例文件（真实数据由 API 写入你在设置里配置的仓库）
+├── data/                   # 初始示例文件（真实数据在私有数据仓库中）
 │   ├── 2026-12.json        # 月度记账数据（按月份分文件）
 │   ├── categories.json     # 收支分类配置
 │   └── settings.json       # 偏好设置（货币符号）
@@ -49,11 +52,14 @@ github-ledger/
       "amount": 35.5,
       "date": "2026-12-28",
       "note": "午餐",
+      "user": "小明",
       "createdAt": "2026-12-28T12:30:00.000Z"
     }
   ]
 }
 ```
+
+- `user` 为记账人名称；读取旧记录若缺少该字段会显示为「未注明」。
 
 分类文件 `data/categories.json`：
 
@@ -66,78 +72,56 @@ github-ledger/
 
 ## 本地预览
 
-在项目目录启动任意静态服务器即可（避免直接用 `file://` 打开时的浏览器限制）：
+项目脚本使用普通 `<script defer>`（不是 ES Module），可直接双击 `index.html`（`file://`）运行；也可以启动静态服务器：
 
 ```bash
 python3 -m http.server 8000
 # 浏览器访问 http://localhost:8000
 ```
 
-首次打开后进入「设置」填写 GitHub 仓库与 Token，点击「测试连接」，成功后保存即可。
+首次打开后进入「设置」，填写**记账人名称**与**共享 PAT**，点击「测试连接」，成功后保存即可。
 
-## 部署（免费方案）
+## 部署与固定仓库
 
-GitHub Pages 对**公开仓库**免费，私有仓库的 Pages 需要付费套餐。本项目是纯静态页面，不绑定具体仓库，可选下面任一种免费方式：
+- **页面仓库（公开）**：`MMRain/expense-tracking`，`main` 分支，GitHub Pages 从 `main` / `/(root)` 发布，线上地址：
+  <https://mmrain.github.io/expense-tracking/>
+- **数据仓库（私有）**：`MMRain/expense-tracking-data`，分支 `master`，数据目录 `data`，仅存放 `data/2026-12.json`、`data/categories.json`、`data/settings.json` 等数据文件。
+- 页面里的数据仓库配置写死在 `js/store.js` 的 `FIXED_TARGET`（owner / repo / branch / dataDir），设置页只展示、不提供修改；页面公开托管、数据私有存放可以同时成立。
+- 如果要把本项目复用到自己的账号或仓库：修改 `js/store.js` 里的 `FIXED_TARGET` 后重新部署即可。
 
-### 方案 A（最省事，全在 GitHub）：公开代码仓库 + 私有数据仓库
+> 为什么不把真实数据放公开仓库：GitHub Pages 对公开仓库免费，私有仓库的 Pages 需要付费；把页面与数据拆开，既能免费用 Pages，又不会把真实账目提交到公开仓库。
 
-把「前端页面」和「账目数据」拆成两个仓库，页面仓库保持公开也不泄露任何账目：
-
-1. 新建**公开**仓库（如 `github-ledger`）：只放本项目代码（仓库里自带的 `data/` 是空的示例文件，不含真实数据），推送到 `main`。
-2. 新建**私有**仓库（如 `github-ledger-data`）：只放数据文件，可先上传 `data/categories.json`、`data/settings.json`。
-3. 公开仓库 **Settings → Pages**：Source 选 **Deploy from a branch**，分支 `main`、目录 `/(root)`，保存后访问 `https://<你的用户名>.github.io/github-ledger/`。
-4. 打开网页进入「设置」：
-   - 用户名 / 组织：你的 GitHub 用户名
-   - 仓库名：填**私有数据仓库**名（如 `github-ledger-data`）
-   - 分支 `main`、数据目录 `data`
-   - Token：只给这个私有数据仓库的 Contents 读写权限（见下文「生成 Fine-grained PAT」）
-
-> 原理：设置页里的「用户名 / 仓库名」指的是**数据仓库**，页面从哪个地址加载与数据存在哪无关，所以页面公开托管、数据私有存放可以同时成立。
-
-### 方案 B：Cloudflare Pages（仓库可以保持私有）
-
-1. 登录 Cloudflare 控制台 → **Workers & Pages → Create → Pages → Connect to Git**，授权并选择本项目的私有仓库。
-2. 构建命令留空、输出目录填 `/`，部署完成后得到 `https://<项目名>.pages.dev`（可在「设置」里绑定自定义域名）。
-3. 进入网页「设置」填同一个仓库（owner / repo / branch / dataDir）与 Token 即可，数据不需要拆仓库。
-
-> 免费额度以 Cloudflare 官网为准；`*.pages.dev` 在中国大陆访问可能不稳定，介意的话绑定自定义域名或选方案 A。
-
-### 方案 C：不部署，直接本地打开
-
-本项目脚本刻意用了普通 `<script defer>`（不是 ES Module），所以直接双击 `index.html`（`file://` 协议）也能完整运行并读写 GitHub 仓库。适合只在固定一台电脑上记账。
-
-- 注意：浏览器对 `file://` 的 LocalStorage 按文件路径隔离，移动或重命名文件后需重新填写一次配置。
-- 也可用本地静态服务器：`python3 -m http.server 8000`，访问 `http://localhost:8000`。
-## 生成 Fine-grained PAT
+## 共享 PAT 怎么生成
 
 1. GitHub → **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**。
-2. **Repository access**：Only select repositories，只勾选目标仓库。
+2. **Repository access**：Only select repositories，勾选私有数据仓库 `MMRain/expense-tracking-data`。
+   - 如果该仓库不在可选列表里（例如不是仓库所有者，Fine-grained PAT 列不出他人个人仓库）：改用 classic PAT（**Tokens (classic)** 勾选 `repo` 范围），或把数据仓库转移到一个免费 GitHub Organization 下再生成 Fine-grained PAT。
 3. **Repository permissions**：**Contents → Read and write**（Metadata 默认只读）。
-4. 生成后复制 Token（只显示一次），在应用的「设置」页填入并保存。
+4. 生成后复制 Token（只显示一次），贴到网页「设置 → 共享 Personal Access Token」里保存。
 
-> Token 仅保存在当前浏览器的 LocalStorage 中，换设备或清除浏览器数据后需要重新填写。
+> Token 仅保存在当前浏览器的 LocalStorage 中，换设备或清除浏览器数据后需要重新填写；同一账本的所有记账人共用同一个 Token。
 
-## 两人或多人共同维护一个账本
+## 两人或多人共用这个账本
 
-数据仓库（如 `expense-tracking-data`）就是共享账本，多人共用的关键是**各自用自己的 GitHub 账号和 Token 访问同一个数据仓库**：
-
-1. **数据仓库所有者**：打开数据仓库 **Settings → Collaborators → Add people**，邀请对方 GitHub 账号，权限选 **Write**。
-2. **对方生成自己的 Token**（不要共用同一个 Token）：
-   - 优先用 Fine-grained PAT：如果生成页面能在 Only select repositories 里看到该数据仓库，就选它 + Contents **Read and write**；
-   - 如果因为仓库属于他人个人账号而看不到该仓库：改用 classic PAT（Settings → Developer settings → Personal access tokens → Tokens (classic)）勾选 `repo` 范围，或把数据仓库转到一个免费 GitHub Organization 下，两人作为组织成员各自生成 Fine-grained PAT。
-3. **各自打开同一个网页**，在「设置」里填相同的用户名（数据仓库所有者的用户名）、仓库名、分支、数据目录，Token 填**自己的**，保存即可。
-4. **协同使用**：
+1. 所有人打开同一个页面：<https://mmrain.github.io/expense-tracking/>。
+2. 进入「设置」，填写两项后保存：
+   - **记账人名称**：填自己的名字或账号名（最多 20 字，会显示在每笔账单上，并用于按记账人筛选）。
+   - **共享 Personal Access Token**：粘贴同一个 PAT。
+3. 数据仓库固定为 `MMRain/expense-tracking-data`，分支 `master`、目录 `data`，无需填写也不能修改。
+4. 协同使用：
+   - 每笔记录都会写入当前设置的记账人名称，明细列表显示「记账人」标签，顶部可按记账人筛选；编辑他人记录不会改变原记账人。
    - 明细页月份栏的「刷新」可手动拉取最新数据；切回浏览器标签页时也会自动静默刷新当前月份。
-   - 保存记录/删除记录如果碰到他人同时写入，会自动重试合并；重试仍冲突时会提示刷新后重试。
-   - 每次保存前都会读取最新文件再携带 SHA 提交，不会悄悄覆盖别人的修改；所有历史可在 GitHub 提交记录里随时回滚。
+   - 保存记录 / 删除记录如果碰到他人同时写入（SHA 冲突），会自动重新读取最新文件并重试，最多 3 次；仍冲突时会提示刷新后重试，不会悄悄覆盖对方数据。
+   - 分类与偏好属于整文件保存，多人尽量不要同时修改；若提示冲突，刷新页面后重新保存即可。
+   - 每次修改都会在数据仓库形成提交记录，可随时在 GitHub 上查看与回滚。
 
 ## 安全说明
 
-- 不要把 Token 写进代码或提交到仓库；本项目代码中不包含任何 Token 或密钥。
-- Token 存在于各人的浏览器端，页面通过 GitHub API 直接读写仓库；小范围（家人/朋友）共用时每人使用自己的 Token，不要共用或泄露 Token。
+- 不要把 Token 写进代码或提交到任何仓库；本项目代码中不包含任何 Token 或密钥。
+- Token 只存在于各自浏览器的 LocalStorage 中，页面通过 GitHub API 直接读写仓库；共享 Token 意味着持有者都能读写整个数据仓库，请只发给可信的共同记账人，不要发到公开渠道。
 - 已启用 CSP：脚本只允许同源加载，网络请求只允许访问 `https://api.github.com`。
 - 删除 / 修改记录前会二次确认；每次写入都会在 GitHub 产生一次提交，可随时在仓库历史中回滚。
-- 多人共享或不想在浏览器保存 Token 时，建议加一层 Cloudflare Workers 代理：由 Worker 持有 Token 并校验访问者身份，前端不接触 PAT。
+- 如需要更细的权限隔离，可改为每人独立的 Collaborator Token（数据仓库添加协作者并各自生成 PAT），或加一层 Cloudflare Workers 代理，由 Worker 持有 Token 并校验访问者身份。
 
 ## 使用提示
 

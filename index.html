@@ -35,7 +35,7 @@
     </header>
 
     <div id="setup-banner" class="banner hidden" role="status">
-      <span>还没有配置 GitHub 仓库，配置后才能读写记账数据。</span>
+      <span>还没有填写 Token 与记账人名称，配置后才能读写记账数据。</span>
       <button type="button" class="btn btn-sm btn-primary" data-view="settings">去配置</button>
     </div>
 
@@ -88,6 +88,12 @@
               <option value="all">全部分类</option>
             </select>
           </div>
+          <div class="filter-field">
+            <label for="filter-member">记账人</label>
+            <select id="filter-member" class="input">
+              <option value="all">全部记账人</option>
+            </select>
+          </div>
           <div class="filter-field filter-search">
             <label for="filter-keyword">搜索</label>
             <input type="search" id="filter-keyword" class="input" placeholder="搜索备注或分类…" maxlength="60" autocomplete="off" />
@@ -110,37 +116,27 @@
             <div class="card-head">
               <div>
                 <h2>GitHub 连接</h2>
-                <p class="card-desc">填写目标仓库与 Fine-grained PAT（仅 Contents 读写权限）。配置只保存在当前浏览器的 LocalStorage 中。</p>
+                <p class="card-desc">数据仓库固定为本账本仓库，填写共享 Token 与记账人名称即可。配置只保存在当前浏览器的 LocalStorage 中。</p>
               </div>
             </div>
             <form id="config-form" novalidate>
-              <div class="form-row">
-                <div class="form-field">
-                  <label for="cfg-owner">用户名 / 组织</label>
-                  <input type="text" id="cfg-owner" class="input" placeholder="your-github-name" autocomplete="off" spellcheck="false" required />
-                </div>
-                <div class="form-field">
-                  <label for="cfg-repo">仓库名</label>
-                  <input type="text" id="cfg-repo" class="input" placeholder="my-ledger" autocomplete="off" spellcheck="false" required />
-                </div>
-              </div>
-              <div class="form-row">
-                <div class="form-field">
-                  <label for="cfg-branch">分支</label>
-                  <input type="text" id="cfg-branch" class="input" placeholder="main" autocomplete="off" spellcheck="false" />
-                </div>
-                <div class="form-field">
-                  <label for="cfg-datadir">数据目录</label>
-                  <input type="text" id="cfg-datadir" class="input" placeholder="data" autocomplete="off" spellcheck="false" />
-                </div>
+              <div class="target-box" aria-label="固定数据仓库">
+                <span class="target-label">数据仓库（固定）</span>
+                <span class="target-value"><code>MMRain / expense-tracking-data</code></span>
+                <span class="target-meta">分支 <code>master</code> · 目录 <code>data</code></span>
               </div>
               <div class="form-field">
-                <label for="cfg-token">Personal Access Token</label>
+                <label for="cfg-member">记账人名称</label>
+                <input type="text" id="cfg-member" class="input" maxlength="20" placeholder="例如：小明" autocomplete="off" required />
+                <p class="field-hint">会显示在每笔账单上，也可用于按记账人筛选；同一账本每人填自己的名字（最多 20 字）。</p>
+              </div>
+              <div class="form-field">
+                <label for="cfg-token">共享 Personal Access Token</label>
                 <div class="input-group">
                   <input type="password" id="cfg-token" class="input" placeholder="github_pat_…" autocomplete="off" spellcheck="false" required />
                   <button type="button" id="cfg-token-toggle" class="btn btn-sm btn-ghost input-group-btn">显示</button>
                 </div>
-                <p class="field-hint">⚠️ Token 存在浏览器本地，仅适合个人自用；不要把 Token 写进代码或提交到仓库。换设备需重新填写。</p>
+                <p class="field-hint">⚠️ 两位记账人共用同一个 Token（需要对数据仓库有 Contents 读写权限）；Token 只存在各自浏览器本地，不要写进代码或提交到仓库。</p>
               </div>
               <div class="form-actions">
                 <button type="submit" id="config-save" class="btn btn-primary">保存配置</button>
@@ -149,13 +145,12 @@
               <p id="config-result" class="form-result hidden" role="status"></p>
             </form>
             <details class="guide">
-              <summary>如何生成 Fine-grained PAT 与开启 GitHub Pages？</summary>
+              <summary>共享账本怎么配置？</summary>
               <ol>
-                <li>在 GitHub 新建仓库（建议 Private），把本项目文件推送到仓库默认分支。</li>
-                <li>仓库 Settings → Pages：Source 选 Deploy from a branch，选择分支与根目录 <code>/ (root)</code>，保存后访问 <code>https://&lt;用户名&gt;.github.io/&lt;仓库名&gt;/</code>。</li>
-                <li>GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token。</li>
-                <li>Repository access 只选目标仓库；Repository permissions → Contents 选 <strong>Read and write</strong>（Metadata 会自动只读）。</li>
-                <li>生成后复制 Token 填入上方并保存，点击「测试连接」确认成功。</li>
+                <li>数据仓库固定为 <code>MMRain/expense-tracking-data</code>（私有仓库），分支 <code>master</code>、数据目录 <code>data</code>；页面托管在公开仓库 <code>MMRain/expense-tracking</code> 的 GitHub Pages 上。</li>
+                <li>生成一个对该私有数据仓库有 Contents 读写权限的 PAT（Fine-grained PAT 或 classic PAT 均可），两位记账人共用同一个 Token。</li>
+                <li>每个人在本页「记账人名称」填自己的名字，粘贴同一个 Token，点击「测试连接」后「保存配置」。</li>
+                <li>之后每笔记录都会标注记账人，可在明细页按记账人筛选；两人同时记账发生文件版本冲突时会自动重试合并。</li>
               </ol>
             </details>
           </section>
@@ -264,6 +259,7 @@
         </button>
       </div>
       <form id="record-form" novalidate>
+        <p id="record-member-hint" class="record-member-hint" aria-live="polite"></p>
         <div class="type-switch" role="radiogroup" aria-label="收支类型">
           <label class="type-option">
             <input type="radio" name="record-type" value="expense" checked />

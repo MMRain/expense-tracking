@@ -9,6 +9,14 @@
   };
   const MAX_CACHED_MONTHS = 120;
 
+  // 本账本固定的数据仓库目标（按需求写死，不随个人配置变化）
+  const FIXED_TARGET = Object.freeze({
+    owner: 'MMRain',
+    repo: 'expense-tracking-data',
+    branch: 'master',
+    dataDir: 'data'
+  });
+
   const DEFAULT_SETTINGS = { currency: '¥' };
 
   const DEFAULT_CATEGORIES = {
@@ -81,12 +89,12 @@
 
   function normalizeConfig(raw) {
     const cfg = raw && typeof raw === 'object' ? raw : {};
-    const dataDir = String(cfg.dataDir || 'data').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') || 'data';
     return {
-      owner: String(cfg.owner || '').trim(),
-      repo: String(cfg.repo || '').trim(),
-      branch: String(cfg.branch || 'main').trim() || 'main',
-      dataDir: dataDir,
+      owner: FIXED_TARGET.owner,
+      repo: FIXED_TARGET.repo,
+      branch: FIXED_TARGET.branch,
+      dataDir: FIXED_TARGET.dataDir,
+      member: String(cfg.member == null ? (cfg.user == null ? '' : cfg.user) : cfg.member).trim().slice(0, 20),
       token: String(cfg.token || '').trim()
     };
   }
@@ -137,6 +145,7 @@
     if (!root.Utils.isValidDate(date)) return null;
     const category = String(raw.category == null ? '' : raw.category).trim().slice(0, 20) || '未分类';
     const note = String(raw.note == null ? '' : raw.note).slice(0, 120);
+    const user = String(raw.user == null ? '' : raw.user).trim().slice(0, 20) || '未注明';
     const id = String(raw.id == null ? '' : raw.id).trim() || root.Utils.uid(date);
     const createdAt = typeof raw.createdAt === 'string' && raw.createdAt ? raw.createdAt : root.Utils.nowISO();
     const record = {
@@ -146,6 +155,7 @@
       amount: Math.round(amount * 100) / 100,
       date: date,
       note: note,
+      user: user,
       createdAt: createdAt
     };
     if (typeof raw.updatedAt === 'string' && raw.updatedAt) record.updatedAt = raw.updatedAt;
@@ -189,7 +199,7 @@
     }
 
     hasConfig() {
-      return Boolean(this.config.owner && this.config.repo && this.config.token);
+      return Boolean(this.config.token && this.config.member);
     }
 
     getConfig() {
@@ -230,7 +240,7 @@
 
     _requireClient() {
       if (!this.hasConfig() || !this.client) {
-        throw new root.GitHubError('尚未配置 GitHub 仓库，请先在设置页填写并保存', 0, 'config');
+        throw new root.GitHubError('尚未配置 GitHub 连接，请先在设置页填写 Token 与记账人名称', 0, 'config');
       }
       return this.client;
     }
@@ -461,6 +471,7 @@
   }
 
   root.LedgerStore = LedgerStore;
+  root.LedgerTarget = FIXED_TARGET;
   root.LedgerDefaults = {
     categories: DEFAULT_CATEGORIES,
     settings: DEFAULT_SETTINGS
