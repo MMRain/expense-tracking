@@ -31,6 +31,8 @@
 
   let dom = {};
   let lastFocused = null;
+  let lastAutoRefreshAt = 0;
+  let softRefreshing = false;
 
   /* ---------- 通用工具 ---------- */
 
@@ -125,6 +127,61 @@
         state.monthLoading = false;
         renderDashboard();
       }
+    }
+  }
+
+  async function softRefresh(manual) {
+    if (!store.hasConfig()) {
+      if (manual) toast('请先配置 GitHub 连接', 'info');
+      return;
+    }
+    if (softRefreshing) return;
+    if (state.saving || state.mutating || state.exporting) return;
+    if (!dom.recordModal.classList.contains('hidden')) return;
+    if (!manual && state.monthLoading) return;
+    if (!manual && state.view === 'settings') return;
+    const now = Date.now();
+    if (!manual && now - lastAutoRefreshAt < 5000) return;
+    lastAutoRefreshAt = now;
+    softRefreshing = true;
+    const month = state.month;
+    if (manual && dom.monthRefresh) setButtonBusy(dom.monthRefresh, true, '刷新中…');
+    try {
+      const tasks = [
+        store.fetchMonth(month),
+        state.categoriesDirty ? Promise.resolve(null) : store.fetchCategories(),
+        store.fetchSettings()
+      ];
+      const results = await Promise.allSettled(tasks);
+      if (state.month === month) {
+        if (results[0].status === 'fulfilled') {
+          state.monthData = results[0].value;
+          state.monthLoaded = true;
+          state.monthLoading = false;
+          state.monthError = null;
+        } else if (results[0].reason) {
+          state.monthError = friendlyError(results[0].reason);
+        }
+        if (results[1].status === 'fulfilled' && results[1].value && !state.categoriesDirty) {
+          state.categories = results[1].value.categories;
+          state.categoriesSha = results[1].value.sha;
+          renderCategoryLists();
+        }
+        if (results[2].status === 'fulfilled' && results[2].value) {
+          state.settings = results[2].value.settings;
+          state.settingsSha = results[2].value.sha;
+        }
+        if (state.view === 'dashboard') renderDashboard();
+        if (state.view === 'stats' && state.stats.forMonth === month && !state.stats.loading) loadStats();
+      }
+      const failed = results.find(function (r) { return r.status === 'rejected'; });
+      if (manual) {
+        if (failed) toast('刷新失败：' + friendlyError(failed.reason), 'error');
+        else toast('已刷新为最新数据', 'success');
+      }
+    } finally {
+      softRefreshing = false;
+      if (manual && dom.monthRefresh) setButtonBusy(dom.monthRefresh, false);
     }
   }
 
@@ -895,7 +952,19 @@
     state.saving = true;
     setButtonBusy(dom.recordSaveBtn, true, '保存中…');
     try {
-      await persistRecord(fields);
+      let lastErr = null;
+      let saved = false;
+      for (let attempt = 0; attempt < 3 && !saved; attempt++) {
+        try {
+          await persistRecord(fields);
+          saved = true;
+        } catch (err) {
+          lastErr = err;
+          if (!window.isGitHubConflict(err) || attempt === 2) throw err;
+          showRecordError('数据刚被其他人更新，正在自动合并重试…');
+        }
+      }
+      if (!saved && lastErr) throw lastErr;
       state.saving = false;
       dom.recordModal.classList.add('hidden');
       state.editing = null;
@@ -920,20 +989,30 @@
     state.mutating = true;
     renderRecords();
     try {
-      const latest = await store.fetchMonth(state.month);
-      if (!latest.records.some(function (r) { return r.id === record.id; })) {
-        state.monthData = latest;
-        state.monthLoaded = true;
-        state.monthError = null;
-        toast('记录已不存在，可能已在其他设备删除', 'info');
-        return;
+      let deleted = false;
+      let missing = false;
+      for (let attempt = 0; attempt < 3 && !deleted && !missing; attempt++) {
+        const latest = await store.fetchMonth(state.month);
+        if (!latest.records.some(function (r) { return r.id === record.id; })) {
+          state.monthData = latest;
+          state.monthLoaded = true;
+          state.monthError = null;
+          missing = true;
+          break;
+        }
+        const records = latest.records.filter(function (r) { return r.id !== record.id; });
+        try {
+          const saved = await store.saveMonth(state.month, { sha: latest.sha, records: records });
+          state.monthData = saved;
+          state.monthLoaded = true;
+          state.monthError = null;
+          deleted = true;
+        } catch (err) {
+          if (!window.isGitHubConflict(err) || attempt === 2) throw err;
+        }
       }
-      const records = latest.records.filter(function (r) { return r.id !== record.id; });
-      const saved = await store.saveMonth(state.month, { sha: latest.sha, records: records });
-      state.monthData = saved;
-      state.monthLoaded = true;
-      state.monthError = null;
-      toast('记录已删除', 'success');
+      if (missing) toast('记录已不存在，可能已在其他设备删除', 'info');
+      else if (deleted) toast('记录已删除', 'success');
     } catch (err) {
       toast('删除失败：' + friendlyError(err), 'error');
     } finally {
@@ -1084,6 +1163,7 @@
       monthPrev: document.getElementById('month-prev'),
       monthNext: document.getElementById('month-next'),
       monthCurrent: document.getElementById('month-current'),
+      monthRefresh: document.getElementById('month-refresh'),
       btnAdd: document.getElementById('btn-add'),
       summaryIncome: document.getElementById('summary-income'),
       summaryExpense: document.getElementById('summary-expense'),
@@ -1158,6 +1238,11 @@
     dom.monthPrev.addEventListener('click', function () { setMonth(U.addMonths(state.month, -1)); });
     dom.monthNext.addEventListener('click', function () { setMonth(U.addMonths(state.month, 1)); });
     dom.monthCurrent.addEventListener('click', function () { setMonth(U.currentMonth()); });
+    dom.monthRefresh.addEventListener('click', function () { softRefresh(true); });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') softRefresh(false);
+    });
+    window.addEventListener('focus', function () { softRefresh(false); });
     dom.monthPicker.addEventListener('change', function () {
       const value = dom.monthPicker.value;
       if (U.isValidMonth(value)) setMonth(value);
